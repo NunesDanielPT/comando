@@ -1,0 +1,184 @@
+# TV remote: web remote for Android TV over ADB. Paste into Portainer (Stacks > Add stack) or deploy from this repository.
+services:
+  comando-tv:
+    image: python:3.12-alpine
+    container_name: comando-tv
+    restart: unless-stopped
+    ports:
+      - "8099:8099"
+    volumes:
+      - comando-tv-dados:/root/.android
+    networks:
+      - networksv2026
+    command:
+      - sh
+      - -c
+      - apk add --no-cache android-tools && printf '%s' "$$APP" > /app.py && exec python -u /app.py
+    environment:
+      APP: |
+        import http.server, json, os, re, shlex, subprocess, tempfile, threading, time
+        D = os.environ.get("DATA", "/root/.android")
+        F = os.path.join(D, "tv_ip.txt")
+        KEYS = dict(up=19, down=20, left=21, right=22, ok=23, back=4, home=3, menu=82,
+                    volup=24, voldown=25, mute=164, play=85, rew=89, ff=90, power=26, delete=67, enter=66)
+        IP = re.compile(r"\d{1,3}(\.\d{1,3}){3}")
+        LOCK = threading.Lock()
+
+        def adb(*a, t=15):
+            try:
+                r = subprocess.run(["adb", *a], capture_output=True, text=True, timeout=t)
+                return r.returncode, (r.stdout + r.stderr).strip()
+            except subprocess.TimeoutExpired:
+                return 1, "Sem resposta do Pi."
+
+        def target():
+            try:
+                return open(F).read().strip()
+            except OSError:
+                return ""
+
+        def connect(ip, port="5555"):
+            dev = ip + ":" + port
+            c, o = adb("connect", dev)
+            if "connected to" not in o and "authenticate" not in o:
+                return False, "Nao liguei a " + dev + ". Confirma o IP e o ADB no Pi. " + o
+            for _ in range(20):
+                c, s = adb("-s", dev, "get-state")
+                if s == "device":
+                    break
+                time.sleep(1)
+            else:
+                return False, "Aceita o pedido de autorizacao na TV e carrega em Ligar outra vez."
+            if port != "5555":
+                adb("-s", dev, "tcpip", "5555")
+                time.sleep(3)
+                return connect(ip)
+            with open(F, "w") as f:
+                f.write(ip)
+            return True, "Ligado!"
+
+        def run(*a, t=15):
+            ip = target()
+            if not ip:
+                return False, "Falta ligar ao Pi (em baixo, Ligacao)."
+            dev = ip + ":5555"
+            c, o = adb("-s", dev, *a, t=t)
+            if c and ("not found" in o or "offline" in o or "closed" in o):
+                adb("disconnect", dev)
+                ok, m = connect(ip)
+                if not ok:
+                    return False, m
+                c, o = adb("-s", dev, *a, t=t)
+            return c == 0, "OK" if c == 0 else o[-300:]
+
+        def action(path, d):
+            if path == "/key":
+                if d.get("k") not in KEYS:
+                    return False, "Tecla desconhecida."
+                return run("shell", "input", "keyevent", str(KEYS[d["k"]]))
+            if path == "/text":
+                s = str(d.get("s", ""))[:500]
+                if not s or not s.isascii() or not s.isprintable():
+                    return False, "Escreve so letras sem acentos."
+                return run("shell", "input text " + shlex.quote(s.replace(" ", "%s")))
+            ip, port = str(d.get("ip", "")).strip(), str(d.get("port") or "5555").strip()
+            if not IP.fullmatch(ip) or not re.fullmatch(r"\d{2,5}", port):
+                return False, "IP ou porto invalido."
+            if path == "/connect":
+                return connect(ip, port)
+            if path == "/pair":
+                code = str(d.get("code", "")).strip()
+                if not re.fullmatch(r"\d{6}", code):
+                    return False, "O codigo tem 6 numeros."
+                c, o = adb("pair", ip + ":" + port, code)
+                return "Successfully paired" in o, o[-300:]
+            return False, "Nao existe."
+
+        PAGE = """<!doctype html><html lang="pt"><meta charset="utf-8"><title>Comando TV</title>
+        <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+        <meta name="apple-mobile-web-app-capable" content="yes">
+        <style>
+        *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+        body{margin:0 auto;max-width:430px;padding:max(16px,env(safe-area-inset-top)) 16px 40px;background:#14171c;color:#eceff3;font:17px -apple-system,system-ui,sans-serif;touch-action:manipulation}
+        button,input{font:inherit;color:inherit;border:0;border-radius:14px;min-height:54px}
+        button{background:#2a303a;user-select:none;-webkit-user-select:none}button:active{background:#4a5668}
+        #m{min-height:46px;text-align:center;color:#aab4c2;font-size:15px;overflow-wrap:anywhere}#m.e{color:#ff9d8f}
+        .p{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px}
+        .d button{min-height:88px;font-size:26px}.d .ok{background:#e9b44c;color:#14171c;font-weight:700;font-size:22px}
+        form{display:flex;gap:10px;margin:0 0 14px;flex-wrap:wrap}input{background:#20252d;padding:0 14px;flex:1;min-width:0}
+        form button{padding:0 18px}summary{padding:14px 0;color:#aab4c2}p{color:#aab4c2;font-size:15px;margin:0 0 10px}
+        </style>
+        <div id="m" role="status">Pronto</div>
+        <div class="p d"><i></i><button data-k="up" aria-label="Cima">&#9650;</button><i></i>
+        <button data-k="left" aria-label="Esquerda">&#9664;&#xFE0E;</button><button class="ok" data-k="ok">OK</button><button data-k="right" aria-label="Direita">&#9654;&#xFE0E;</button>
+        <i></i><button data-k="down" aria-label="Baixo">&#9660;</button><i></i></div>
+        <div class="p"><button data-k="back">Voltar</button><button data-k="home">In&iacute;cio</button><button data-k="menu">Menu</button>
+        <button data-k="voldown">Vol &minus;</button><button data-k="mute">Mudo</button><button data-k="volup">Vol +</button>
+        <button data-k="rew">Recuar</button><button data-k="play">Play/Pausa</button><button data-k="ff">Avan&ccedil;ar</button></div>
+        <form id="t"><input name="s" placeholder="Escrever na TV" autocapitalize="off" autocorrect="off" autocomplete="off"><button>Enviar</button></form>
+        <div class="p"><button data-k="delete">Apagar</button><button data-k="enter">Enter</button><button data-k="power">Ligar/Desl.</button></div>
+        <details><summary>Instalar um APK</summary><form id="a"><input type="file" name="f" style="padding:14px"><button>Instalar</button></form></details>
+        <details id="cfg"><summary>Liga&ccedil;&atilde;o ao Pi</summary>
+        <form id="c"><input name="ip" inputmode="decimal" placeholder="IP do Pi" value="@@IP@@"><input name="port" inputmode="numeric" value="5555" style="flex:0 0 90px"><button>Ligar</button></form>
+        <p>S&oacute; se o Pi pedir c&oacute;digo de emparelhamento:</p>
+        <form id="r"><input name="port" inputmode="numeric" placeholder="Porto"><input name="code" inputmode="numeric" placeholder="C&oacute;digo"><button>Emparelhar</button></form></details>
+        <script>
+        var m=document.getElementById('m'),g=function(i){return document.getElementById(i)};
+        function say(r){m.textContent=r.m;m.className=r.ok?'':'e'}
+        function send(u,b,raw){return fetch(u,{method:'POST',headers:{'X-Comando':'1'},body:raw?b:JSON.stringify(b)}).then(function(r){return r.json()}).then(function(r){say(r);return r}).catch(function(){say({ok:false,m:'O servidor do comando nao responde.'});return{}})}
+        document.querySelectorAll('[data-k]').forEach(function(b){b.onclick=function(){send('/key',{k:b.dataset.k})}});
+        g('t').onsubmit=function(e){e.preventDefault();var i=this.s;send('/text',{s:i.value}).then(function(r){if(r.ok)i.value=''})};
+        g('c').onsubmit=function(e){e.preventDefault();say({ok:true,m:'A ligar... olha para a TV e aceita o pedido.'});send('/connect',{ip:this.ip.value,port:this.port.value})};
+        g('r').onsubmit=function(e){e.preventDefault();send('/pair',{ip:g('c').ip.value,port:this.port.value,code:this.code.value})};
+        g('a').onsubmit=function(e){e.preventDefault();var f=this.f.files[0];if(!f)return;say({ok:true,m:'A instalar, espera...'});send('/apk',f,true)};
+        if(!g('c').ip.value)g('cfg').open=true;
+        </script></html>"""
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def out(self, body, ct):
+                self.send_response(200)
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            def do_GET(self):
+                if self.path != "/":
+                    return self.send_error(404)
+                self.out(PAGE.replace("@@IP@@", target()).encode(), "text/html; charset=utf-8")
+            def do_POST(self):
+                if self.headers.get("X-Comando") != "1":
+                    return self.send_error(403)
+                n = int(self.headers.get("Content-Length") or 0)
+                try:
+                    if self.path == "/apk":
+                        with tempfile.NamedTemporaryFile(suffix=".apk") as f:
+                            while n > 0:
+                                b = self.rfile.read(min(n, 1 << 20))
+                                if not b:
+                                    break
+                                f.write(b)
+                                n -= len(b)
+                            f.flush()
+                            with LOCK:
+                                ok, m = run("install", "-r", f.name, t=300)
+                            if ok:
+                                m = "APK instalado."
+                    else:
+                        d = json.loads(self.rfile.read(min(n, 10000)))
+                        with LOCK:
+                            ok, m = action(self.path, d)
+                except Exception as e:
+                    ok, m = False, "Erro: " + str(e)
+                self.out(json.dumps({"ok": ok, "m": m}).encode(), "application/json")
+            def log_message(self, *a):
+                pass
+
+        http.server.ThreadingHTTPServer(("", 8099), H).serve_forever()
+
+volumes:
+  comando-tv-dados:
+
+networks:
+  networksv2026:
+    external: true
