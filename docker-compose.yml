@@ -128,6 +128,7 @@ services:
         <form id="c"><input name="ip" inputmode="decimal" placeholder="IP do Pi" value="@@IP@@"><input name="port" inputmode="numeric" value="5555" style="flex:0 0 90px"><button>Ligar</button></form>
         <p>S&oacute; se o Pi pedir c&oacute;digo de emparelhamento:</p>
         <form id="r"><input name="port" inputmode="numeric" placeholder="Porto"><input name="code" inputmode="numeric" placeholder="C&oacute;digo"><button>Emparelhar</button></form></details>
+        <p style="text-align:center;margin-top:24px">Vers&atilde;o 3</p>
         <script>
         var m=document.getElementById('m'),g=function(i){return document.getElementById(i)};
         function say(r){m.textContent=r.m;m.className=r.ok?'':'e'}
