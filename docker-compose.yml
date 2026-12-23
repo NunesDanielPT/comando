@@ -16,7 +16,7 @@ services:
       - apk add --no-cache android-tools && printf '%s' "$$APP" > /app.py && exec python -u /app.py
     environment:
       APP: |
-        import http.server, json, os, re, shlex, subprocess, tempfile, threading, time
+        import http.server, json, os, re, shlex, subprocess, tempfile, threading, time, unicodedata
         D = os.environ.get("DATA", "/root/.android")
         F = os.path.join(D, "tv_ip.txt")
         KEYS = dict(up=19, down=20, left=21, right=22, ok=23, back=4, home=3, menu=82,
@@ -77,9 +77,13 @@ services:
                     return False, "Tecla desconhecida."
                 return run("shell", "input", "keyevent", str(KEYS[d["k"]]))
             if path == "/text":
-                s = str(d.get("s", ""))[:500]
-                if not s or not s.isascii() or not s.isprintable():
-                    return False, "Escreve so letras sem acentos."
+                # "input text" only accepts ASCII, so accents are dropped (dictation adds them).
+                s = unicodedata.normalize("NFKD", str(d.get("s", ""))[:500])
+                for a, b in (("\u2018", "'"), ("\u2019", "'"), ("\u201c", '"'), ("\u201d", '"'), ("\u2013", "-"), ("\u2014", "-")):
+                    s = s.replace(a, b)
+                s = " ".join(s.encode("ascii", "ignore").decode().split())
+                if not s or not s.isprintable():
+                    return False, "Nao ha texto para enviar."
                 return run("shell", "input text " + shlex.quote(s.replace(" ", "%s")))
             ip, port = str(d.get("ip", "")).strip(), str(d.get("port") or "5555").strip()
             if not IP.fullmatch(ip) or not re.fullmatch(r"\d{2,5}", port):
@@ -121,14 +125,14 @@ services:
         <div class="p"><button data-k="back">Voltar</button><button data-k="home">In&iacute;cio</button><button data-k="menu">Menu</button>
         <button data-k="voldown">Vol &minus;</button><button data-k="mute">Mudo</button><button data-k="volup">Vol +</button>
         <button data-k="rew">Recuar</button><button data-k="play">Play/Pausa</button><button data-k="ff">Avan&ccedil;ar</button></div>
-        <form id="t"><input name="s" placeholder="Escrever na TV" autocapitalize="off" autocorrect="off" autocomplete="off"><button>Enviar</button></form>
+        <form id="t"><input name="s" placeholder="Escrever ou ditar" autocapitalize="off" autocorrect="off" autocomplete="off"><button>Enviar</button></form>
         <div class="p"><button data-k="delete">Apagar</button><button data-k="enter">Enter</button><button data-k="power">Ligar/Desl.</button></div>
         <details><summary>Instalar um APK</summary><form id="a"><input type="file" name="f" style="padding:14px"><button>Instalar</button></form></details>
         <details id="cfg"><summary>Liga&ccedil;&atilde;o ao Pi</summary>
         <form id="c"><input name="ip" inputmode="decimal" placeholder="IP do Pi" value="@@IP@@"><input name="port" inputmode="numeric" value="5555" style="flex:0 0 90px"><button>Ligar</button></form>
         <p>S&oacute; se o Pi pedir c&oacute;digo de emparelhamento:</p>
         <form id="r"><input name="port" inputmode="numeric" placeholder="Porto"><input name="code" inputmode="numeric" placeholder="C&oacute;digo"><button>Emparelhar</button></form></details>
-        <p style="text-align:center;margin-top:24px">Vers&atilde;o 3</p>
+        <p style="text-align:center;margin-top:24px">Vers&atilde;o 4</p>
         <script>
         var m=document.getElementById('m'),g=function(i){return document.getElementById(i)};
         function say(r){m.textContent=r.m;m.className=r.ok?'':'e'}
