@@ -101,10 +101,16 @@ services:
         *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
         body{margin:0 auto;max-width:430px;padding:max(16px,env(safe-area-inset-top)) 16px 40px;background:#14171c;color:#eceff3;font:17px -apple-system,system-ui,sans-serif;touch-action:manipulation}
         button,input{font:inherit;color:inherit;border:0;border-radius:14px;min-height:54px}
-        button{background:#2a303a;user-select:none;-webkit-user-select:none}button:active{background:#4a5668}
+        button{background:#2a303a;user-select:none;-webkit-user-select:none;transition:transform .16s ease-out,background-color .3s}
+        button:active,.on button{background:#5a6a82;transform:scale(.92);transition-duration:.04s}
+        .w{position:relative;display:grid}.w label{position:absolute;inset:0;border-radius:14px;cursor:pointer;-webkit-touch-callout:none}
+        .w input{position:absolute;opacity:0;pointer-events:none;width:1px;min-height:1px;height:1px}
+        .w::after{content:"";position:absolute;inset:0;border-radius:14px;pointer-events:none;opacity:0;box-shadow:0 0 0 3px #e9b44c}
+        .hit::after{animation:hit .38s ease-out}@keyframes hit{from{opacity:.9}to{opacity:0;transform:scale(1.14)}}
+        @media(prefers-reduced-motion:reduce){button:active,.on button{transform:none}.hit::after{animation:none}}
         #m{min-height:46px;text-align:center;color:#aab4c2;font-size:15px;overflow-wrap:anywhere}#m.e{color:#ff9d8f}
         .p{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px}
-        .d button{min-height:88px;font-size:26px}.d .ok{background:#e9b44c;color:#14171c;font-weight:700;font-size:22px}
+        .d button{min-height:88px;font-size:26px}.d .ok{background:#e9b44c;color:#14171c;font-weight:700;font-size:22px}.d .ok:active,.d .on .ok{background:#ffd27a}
         form{display:flex;gap:10px;margin:0 0 14px;flex-wrap:wrap}input{background:#20252d;padding:0 14px;flex:1;min-width:0}
         form button{padding:0 18px}summary{padding:14px 0;color:#aab4c2}p{color:#aab4c2;font-size:15px;margin:0 0 10px}
         </style>
@@ -126,7 +132,15 @@ services:
         var m=document.getElementById('m'),g=function(i){return document.getElementById(i)};
         function say(r){m.textContent=r.m;m.className=r.ok?'':'e'}
         function send(u,b,raw){return fetch(u,{method:'POST',headers:{'X-Comando':'1'},body:raw?b:JSON.stringify(b)}).then(function(r){return r.json()}).then(function(r){say(r);return r}).catch(function(){say({ok:false,m:'O servidor do comando nao responde.'});return{}})}
-        document.querySelectorAll('[data-k]').forEach(function(b){b.onclick=function(){send('/key',{k:b.dataset.k})}});
+        // iPhones only tick when a real tap lands on the label of a native switch, so one covers each key.
+        document.querySelectorAll('[data-k]').forEach(function(b){
+        var w=document.createElement('div'),l=document.createElement('label'),i=document.createElement('input'),t;
+        w.className='w';i.type='checkbox';i.setAttribute('switch','');i.tabIndex=-1;l.setAttribute('aria-hidden','true');
+        b.replaceWith(w);l.append(i);w.append(b,l);
+        function go(){if(navigator.vibrate)navigator.vibrate(12);w.classList.remove('hit');void w.offsetWidth;w.classList.add('hit');send('/key',{k:b.dataset.k})}
+        function up(){clearTimeout(t);t=setTimeout(function(){w.classList.remove('on')},90)}
+        l.onpointerdown=function(){clearTimeout(t);w.classList.add('on')};l.onpointerup=l.onpointercancel=l.onpointerleave=up;
+        i.onchange=go;b.onclick=go});
         g('t').onsubmit=function(e){e.preventDefault();var i=this.s;send('/text',{s:i.value}).then(function(r){if(r.ok)i.value=''})};
         g('c').onsubmit=function(e){e.preventDefault();say({ok:true,m:'A ligar... olha para a TV e aceita o pedido.'});send('/connect',{ip:this.ip.value,port:this.port.value})};
         g('r').onsubmit=function(e){e.preventDefault();send('/pair',{ip:g('c').ip.value,port:this.port.value,code:this.code.value})};

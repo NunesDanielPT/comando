@@ -7,6 +7,7 @@ The interface is in Portuguese.
 ## Features
 
 - D-pad, OK, back, home, menu, volume and media keys
+- Press animation and a light vibration on each key (iPhone with iOS 17.4 or later, and Android)
 - Type text on the TV (unaccented characters only)
 - Install APK files from the phone or a computer
 
